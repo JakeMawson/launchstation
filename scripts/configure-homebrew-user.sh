@@ -88,6 +88,10 @@ metadata_value() {
   /usr/bin/plutil -extract "$1" raw -o - "$SERVICE_METADATA" 2>/dev/null || true
 }
 
+existing_agent_value() {
+  /usr/bin/plutil -extract "$1" raw -expect "$2" -o - "$agent_snapshot" 2>/dev/null || true
+}
+
 case "${LAUNCH_STATION_SETUP_MODE:-}" in
   "") ;;
   verify-only) MODE="verify" ;;
@@ -157,8 +161,12 @@ done
 
 temporary_agent="$HOME/Library/LaunchAgents/.$LABEL.$$.tmp"
 [[ ! -e "$temporary_agent" && ! -L "$temporary_agent" ]] || fail "temporary LaunchAgent path already exists"
+agent_snapshot=""
 cleanup() {
   /bin/rm -f -- "$temporary_agent"
+  if [[ -n "$agent_snapshot" ]]; then
+    /bin/rm -f -- "$agent_snapshot"
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -191,10 +199,34 @@ if [[ -e "$LAUNCH_AGENT" || -L "$LAUNCH_AGENT" ]]; then
     /bin/rm -f -- "$temporary_agent"
   else
     if [[ "$MODE" == "stage" ]]; then
-      fail "the existing Launch Station service contract differs; open Launch Station to reconcile it explicitly"
+      # Upgrade can leave behind a malformed job or one that points to an app
+      # that has moved. Stage the trusted definition without invoking launchctl
+      # from Homebrew's sandbox, and retain the exact previous registration.
+      agent_snapshot=$(/usr/bin/mktemp "$launch_agents_directory/.$LABEL.backup.XXXXXXXX")
+      /bin/cp "$LAUNCH_AGENT" "$agent_snapshot"
+      installed_label="$(existing_agent_value Label string)"
+      [[ -z "$installed_label" || "$installed_label" == "$LABEL" ]] || \
+        fail "installed LaunchAgent has an unexpected label"
+      [[ "$(existing_agent_value Disabled bool)" != true ]] || \
+        fail "the existing Launch Station service definition is explicitly disabled"
+      for program_key in Program ProgramArguments.0; do
+        installed_program="$(existing_agent_value "$program_key" string)"
+        if [[ -n "$installed_program" && "$installed_program" != "$daemon_path" && ( -e "$installed_program" || -L "$installed_program" ) ]]; then
+          fail "the existing Launch Station service points to another installed executable"
+        fi
+      done
+      require_regular_file "$LAUNCH_AGENT" "installed LaunchAgent"
+      require_user_owned "$LAUNCH_AGENT" "installed LaunchAgent"
+      /usr/bin/cmp -s "$agent_snapshot" "$LAUNCH_AGENT" || \
+        fail "the installed LaunchAgent changed during staging; retry the install"
+      preserved_agent="$agent_snapshot"
+      agent_snapshot=""
+      /bin/mv -f "$temporary_agent" "$LAUNCH_AGENT"
+      print -- "Preserved the previous Launch Station service definition at $preserved_agent."
+    else
+      job_is_loaded && fail "a loaded Launch Station service uses a different app path; leave it running and reconcile it explicitly"
+      /bin/mv -f "$temporary_agent" "$LAUNCH_AGENT"
     fi
-    job_is_loaded && fail "a loaded Launch Station service uses a different app path; leave it running and reconcile it explicitly"
-    /bin/mv -f "$temporary_agent" "$LAUNCH_AGENT"
   fi
 else
   /bin/mv "$temporary_agent" "$LAUNCH_AGENT"

@@ -149,7 +149,7 @@ require_match "$HOMEBREW_SETUP" 'stage-only\)[[:space:]]+MODE="stage"' \
   'Homebrew setup helper has no declarative-cask staging mode'
 require_match "$HOMEBREW_SETUP" 'Existing launcher data was not modified|Launcher data was preserved' \
   'Homebrew setup helper does not state its data-preservation contract'
-require_no_match "$HOMEBREW_SETUP" 'launcher[.]sqlite3|sqlite3|\.backup|VACUUM|DELETE FROM|DROP TABLE' \
+require_no_match "$HOMEBREW_SETUP" 'launcher[.]sqlite3|sqlite3|\.backup([[:space:]]|$)|VACUUM|DELETE FROM|DROP TABLE' \
   'Homebrew setup helper may access the launcher database'
 require_no_match "$HOMEBREW_SETUP" 'rm[^\n]*(Application Support|STATE_DIRECTORY|LOG_DIRECTORY)' \
   'Homebrew setup helper may remove application data or logs'

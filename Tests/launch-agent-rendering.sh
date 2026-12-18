@@ -53,6 +53,53 @@ run_staging "$fresh_home"
 run_staging "$fresh_home"
 /usr/bin/cmp "$fixture/first-install.plist" "$agent" || fail "Repeated staging changed the LaunchAgent"
 
+catalog="$fresh_home/Library/Application Support/Launch Station/launcher.sqlite3"
+/usr/bin/sqlite3 "$catalog" "CREATE TABLE launchers (name TEXT); INSERT INTO launchers VALUES ('Existing launcher');"
+/bin/cp "$catalog" "$fixture/original-catalog.sqlite3"
+agent_directory="${agent:h}"
+
+check_upgrade_repair() {
+  local original="$1"
+  /bin/cp "$original" "$agent"
+  run_staging "$fresh_home"
+  /usr/bin/cmp "$fixture/first-install.plist" "$agent" || fail "Repair did not restore the known-good LaunchAgent"
+  local latest_backup
+  latest_backup=("$agent_directory/.$LABEL.backup."*(om[1]))
+  (( ${#latest_backup} == 1 )) || fail "Repair did not save the previous LaunchAgent"
+  /usr/bin/cmp "$original" "$latest_backup" || fail "Repair did not preserve the previous LaunchAgent"
+  /usr/bin/cmp "$fixture/original-catalog.sqlite3" "$catalog" || fail "Repair wrote to the existing launcher catalog"
+}
+
+cat > "$fixture/malformed.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array><string>launchstationd</string></array></plist>
+EOF
+check_upgrade_repair "$fixture/malformed.plist"
+malformed_backup=("$agent_directory/.$LABEL.backup."*(N))
+(( ${#malformed_backup} == 1 )) || fail "Expected one backup after the first repair"
+/bin/cp "$agent" "$fixture/stale.plist"
+/usr/bin/plutil -replace ProgramArguments.0 -string "$fixture/Removed App.app/Contents/Helpers/launchstationd" "$fixture/stale.plist"
+check_upgrade_repair "$fixture/stale.plist"
+both_backups=("$agent_directory/.$LABEL.backup."*(N))
+(( ${#both_backups} == 2 )) || fail "Expected one new backup per repair"
+run_staging "$fresh_home"
+repeated_backups=("$agent_directory/.$LABEL.backup."*(N))
+(( ${#repeated_backups} == 2 )) || fail "Idempotent staging created an extra backup"
+
+for protected_case in alternate-executable other-label disabled; do
+  /bin/cp "$fixture/first-install.plist" "$agent"
+  case "$protected_case" in
+    alternate-executable) /usr/bin/plutil -replace ProgramArguments.0 -string /usr/bin/true "$agent" ;;
+    other-label) /usr/bin/plutil -replace Label -string com.example.other "$agent" ;;
+    disabled) /usr/bin/plutil -insert Disabled -bool true "$agent" ;;
+  esac
+  /bin/cp "$agent" "$fixture/$protected_case.plist"
+  if run_staging "$fresh_home" >"$fixture/$protected_case.log" 2>&1; then
+    fail "Staging unexpectedly replaced $protected_case"
+  fi
+  /usr/bin/cmp "$fixture/$protected_case.plist" "$agent" || fail "Staging changed $protected_case"
+done
+
 linked_home="$fixture/Symlink Home"
 /bin/mkdir -p "$linked_home/Library/Application Support" "$linked_home/Library/Logs" "$fixture/Unexpected Destination"
 /bin/ln -s "$fixture/Unexpected Destination" "$linked_home/Library/LaunchAgents"
