@@ -268,25 +268,25 @@ fi
 /usr/bin/plutil -lint "$PROVENANCE" >/dev/null
 /bin/chmod 0644 "$PROVENANCE"
 
-typeset -a SIGNABLES
-SIGNABLES=(
-  "$BUNDLE/Contents/MacOS/LaunchStation"
+typeset -a HELPERS
+# Sign the nested code first. Signing the bundle seals its main executable as well.
+HELPERS=(
   "$BUNDLE/Contents/Helpers/launchstationd"
   "$BUNDLE/Contents/Helpers/launchstation-runner"
   "$BUNDLE/Contents/Resources/bin/launch"
 )
 
 if [[ "$BUILD_MODE" == "release" ]]; then
-  for signable in "${SIGNABLES[@]}"; do
+  for signable in "$BUNDLE/Contents/MacOS/LaunchStation" "${HELPERS[@]}"; do
     /usr/bin/lipo "$signable" -verify_arch arm64 x86_64 || \
       fail "missing Apple Silicon or Intel architecture in $signable"
   done
-  for signable in "${SIGNABLES[@]}"; do
+  for signable in "${HELPERS[@]}"; do
     /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$signable"
   done
   /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$BUNDLE"
 else
-  for signable in "${SIGNABLES[@]}"; do
+  for signable in "${HELPERS[@]}"; do
     /usr/bin/codesign --force --sign - "$signable"
   done
   /usr/bin/codesign --force --sign - "$BUNDLE"
