@@ -139,7 +139,12 @@ require_user_owned "$HOME" "home directory"
 require_real_directory "$HOME/Library" "Library directory"
 require_real_directory "$HOME/Library/Application Support" "Application Support directory"
 require_real_directory "$HOME/Library/Logs" "Logs directory"
-require_real_directory "$HOME/Library/LaunchAgents" "LaunchAgents directory"
+launch_agents_directory="${LAUNCH_AGENT:h}"
+if [[ ! -e "$launch_agents_directory" && ! -L "$launch_agents_directory" ]]; then
+  /bin/mkdir -p -m 0700 "$launch_agents_directory"
+fi
+require_real_directory "$launch_agents_directory" "LaunchAgents directory"
+require_user_owned "$launch_agents_directory" "LaunchAgents directory"
 
 for directory in "$STATE_DIRECTORY" "$LOG_DIRECTORY"; do
   if [[ -e "$directory" || -L "$directory" ]]; then

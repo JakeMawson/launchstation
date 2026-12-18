@@ -196,9 +196,30 @@ if [[ "$BUILD_MODE" == "release" ]]; then
     fail "refusing to replace existing notarized distribution archive: $DISTRIBUTION_ARCHIVE"
 fi
 
-/usr/bin/env CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/launchstation-clang-cache}" \
-  SWIFT_MODULE_CACHE_PATH="${SWIFT_MODULE_CACHE_PATH:-/tmp/launchstation-swift-cache}" \
-  /usr/bin/xcrun swift build -c release --jobs 2 --scratch-path "$BUILD_PATH"
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/launchstation-clang-cache}"
+export SWIFT_MODULE_CACHE_PATH="${SWIFT_MODULE_CACHE_PATH:-/tmp/launchstation-swift-cache}"
+typeset -a swift_build binary_paths
+swift_build=(/usr/bin/xcrun swift build -c release --jobs 2 --scratch-path "$BUILD_PATH")
+if [[ "$BUILD_MODE" == "release" ]]; then
+  # Build each slice with SwiftPM's native build system. Passing both architectures
+  # in one call selects Xcode's build system, which mishandles LaunchCLI's @main.
+  for architecture in arm64 x86_64; do
+    binary_paths+=("$("${swift_build[@]}" --arch "$architecture" --show-bin-path)")
+    "${swift_build[@]}" --arch "$architecture"
+  done
+else
+  binary_paths=("$("${swift_build[@]}" --show-bin-path)")
+  "${swift_build[@]}"
+fi
+
+install_executable() {
+  local product="$1" destination="$2"
+  if [[ "$BUILD_MODE" == "release" ]]; then
+    /usr/bin/lipo -create "${binary_paths[1]}/$product" "${binary_paths[2]}/$product" -output "$destination"
+  else
+    /bin/cp "${binary_paths[1]}/$product" "$destination"
+  fi
+}
 
 /bin/mkdir -p "$BUNDLE/Contents/MacOS"
 /bin/mkdir -p "$BUNDLE/Contents/Helpers"
@@ -208,10 +229,10 @@ fi
 /bin/cp "$ROOT/Resources/Info.plist" "$BUNDLE/Contents/Info.plist"
 /bin/cp "$APP_ICON" "$BUNDLE/Contents/Resources/LaunchStation.icns"
 /bin/cp "$RELEASE_TRUST_POLICY" "$BUNDLE/Contents/Resources/ReleaseTrustPolicy.plist"
-/bin/cp "$BUILD_PATH/release/LaunchStation" "$BUNDLE/Contents/MacOS/LaunchStation"
-/bin/cp "$BUILD_PATH/release/launchstationd" "$BUNDLE/Contents/Helpers/launchstationd"
-/bin/cp "$BUILD_PATH/release/launchstation-runner" "$BUNDLE/Contents/Helpers/launchstation-runner"
-/bin/cp "$BUILD_PATH/release/launch" "$BUNDLE/Contents/Resources/bin/launch"
+install_executable LaunchStation "$BUNDLE/Contents/MacOS/LaunchStation"
+install_executable launchstationd "$BUNDLE/Contents/Helpers/launchstationd"
+install_executable launchstation-runner "$BUNDLE/Contents/Helpers/launchstation-runner"
+install_executable launch "$BUNDLE/Contents/Resources/bin/launch"
 /usr/bin/ditto "$SKILL_ROOT" "$BUNDLE/Contents/Resources/Skills/launchstation"
 /bin/cp "$HOMEBREW_SETUP" "$BUNDLE/Contents/Resources/bin/configure-launch-station"
 /bin/cp "$LAUNCH_AGENT_TEMPLATE" "$BUNDLE/Contents/Resources/LaunchStationLaunchAgent.plist"
@@ -256,6 +277,10 @@ SIGNABLES=(
 )
 
 if [[ "$BUILD_MODE" == "release" ]]; then
+  for signable in "${SIGNABLES[@]}"; do
+    /usr/bin/lipo "$signable" -verify_arch arm64 x86_64 || \
+      fail "missing Apple Silicon or Intel architecture in $signable"
+  done
   for signable in "${SIGNABLES[@]}"; do
     /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$signable"
   done

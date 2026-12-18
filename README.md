@@ -40,7 +40,7 @@ Recovery remains bounded and preserves explicit errors for an unsafe installatio
 
 ## Requirements
 
-- macOS 13 or newer.
+- macOS 13 or newer on Apple Silicon or Intel.
 - Xcode or Xcode Command Line Tools for building from source.
 - A valid **Developer ID Application** certificate and a `notarytool` keychain profile for a distributable release. The checked-in `Resources/ReleaseTrustPolicy.plist` must also be configured once with that certificate's exact publisher and Team ID. Local developer builds do not need either credential, but cannot be installed through the release installer.
 - `~/bin` on `PATH` to invoke the installed `launch` symlink by name.
